@@ -20,6 +20,13 @@ REQUEST_SLEEP = 1
 # 10年データをさらに過去へ拡張する要望のため"10y"から変更した
 DOWNLOAD_PERIOD = "max"
 
+# 2026-10-31、Turso Freeプランの月間Rows Written上限（1,000万行）に達して
+# 書き込みが全面ブロックされた（"writes are blocked"）。他の通常利用分の
+# 余裕も残すため、このスクリプト単体では上限の50%（500万行）に達した
+# 時点で自主的に打ち切り、残りの銘柄は翌月のクォータリセット後に回す
+MONTHLY_ROWS_WRITTEN_LIMIT = 10_000_000
+RUN_SAFETY_LIMIT = int(MONTHLY_ROWS_WRITTEN_LIMIT * 0.5)
+
 manager = DownloadManager()
 
 
@@ -72,6 +79,8 @@ def main():
 
     success = 0
     error = 0
+    rows_written = 0
+    stopped_early = False
 
     for index, (_, stock) in enumerate(stocks.iterrows(), start=1):
 
@@ -115,22 +124,40 @@ def main():
             print(f"新規保存 : {insert_count}")
             print(f"重複 : {duplicate_count}")
 
+            rows_written += insert_count
             success += 1
 
         except Exception as e:
             print(e)
             error += 1
 
+        if rows_written >= RUN_SAFETY_LIMIT:
+            print("=" * 40)
+            print(
+                f"書き込み件数が月間上限の50%"
+                f"（{RUN_SAFETY_LIMIT:,}行）に達したため、"
+                f"安全のためここで打ち切ります"
+            )
+            print(f"残り {total - index}件は翌月のクォータリセット後に実行してください")
+            print("=" * 40)
+            stopped_early = True
+            break
+
         time.sleep(REQUEST_SLEEP)
 
     elapsed = time.time() - start_time
 
     print("=" * 40)
-    print("日経225/JPX400 データ拡張完了")
+    print(
+        "日経225/JPX400 データ拡張中断（上限到達）"
+        if stopped_early
+        else "日経225/JPX400 データ拡張完了"
+    )
     print("=" * 40)
     print(f"対象 : {total}")
     print(f"成功 : {success}")
     print(f"失敗 : {error}")
+    print(f"累計書き込み行数 : {rows_written:,}")
     print(f"処理時間 : {elapsed:.1f}秒")
 
 
